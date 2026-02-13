@@ -29,189 +29,210 @@ const roundedRect = (w: number, h: number, r: number) => {
     return s;
 }
 
-const PhoneContent: React.FC<MockupProps> = ({
-    id = 'iphone-15-pro',
-    color = '#1a1a1a',
-    mediaUrl,
-    mediaType = 'image',
-    isMoving = false,
-    animationType = 'none',
-    isClay = false,
-    logoUrl
-}) => {
-    const group = useRef<THREE.Group>(null)
+const FitToScreen = (tex: THREE.Texture, screenAspect: number) => {
+    const image = tex.image as any;
+    if (!image) return;
 
-    // Device Generation Logic
-    const config = useMemo(() => {
-        const lowerId = id.toLowerCase();
+    const imgWidth = image.videoWidth || image.width;
+    const imgHeight = image.videoHeight || image.height;
 
-        // Features
-        const isDynamicIsland = lowerId.includes('14-pro') ||
-            lowerId.includes('15') ||
-            lowerId.includes('16') ||
-            lowerId.includes('17');
+    if (!imgWidth || !imgHeight) return;
 
-        const isFlat = !lowerId.includes('iphone-x') && !lowerId.includes('11');
+    const imageAspect = imgWidth / imgHeight;
 
-        const hasActionBtn = lowerId.includes('15-pro') ||
-            lowerId.includes('16') ||
-            lowerId.includes('17');
+    // Reset defaults
+    tex.matrixAutoUpdate = false;
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.anisotropy = 16;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
 
-        // Sizing presets (Hero aspect ratios)
-        const isMaxOrPlus = lowerId.includes('max') || lowerId.includes('plus') || lowerId.includes('ultra');
-        const isMini = lowerId.includes('mini');
+    // "Cover" Algorithm
+    // If Image is wider than Screen (ImageAspect > ScreenAspect) -> Crop Width
+    // If Image is taller than Screen (ImageAspect < ScreenAspect) -> Crop Height
 
-        let size: [number, number, number] = [2.1, 4.6, 0.16]; // Regular (Taller)
-        if (isMaxOrPlus) size = [2.5, 5.2, 0.16];
-        if (isMini) size = [1.9, 4.2, 0.14];
+    if (imageAspect > screenAspect) {
+        // Image is Wider: Match Height, Crop Horizontal
+        // visibleWidth = screenAspect / imageAspect
+        const visibleWidth = screenAspect / imageAspect;
+        tex.repeat.set(visibleWidth, 1);
+        tex.offset.set((1 - visibleWidth) / 2, 0);
+    } else {
+        // Image is Taller: Match Width, Crop Vertical
+        // visibleHeight = imageAspect / screenAspect
+        const visibleHeight = imageAspect / screenAspect;
+        tex.repeat.set(1, visibleHeight);
+        tex.offset.set(0, (1 - visibleHeight) / 2);
+    }
 
-        const screenAspectRatio = size[0] / size[1];
+    tex.needsUpdate = true;
+}
 
-        // Aesthetics (Extreme rounding for the "liquid" premium look)
-        let cornerRadius = 0.52;
-        if (lowerId.includes('iphone-x') || lowerId.includes('11')) cornerRadius = 0.55;
-
-        const bevel = isFlat ? 0.05 : 0.15;
-
-        return { isDynamicIsland, isFlat, hasActionBtn, screenAspectRatio, cornerRadius, bevel, size, isMaxOrPlus, isMini };
-    }, [id]);
-
-    const imageTexture = mediaType === 'image' && mediaUrl ? useTexture(mediaUrl) : null
-    const videoTexture = mediaType === 'video' && mediaUrl ? useVideoTexture(mediaUrl) : null
-    const texture = (mediaType === 'video' ? videoTexture : imageTexture) as THREE.Texture | null
-    const logoTexture = logoUrl ? useTexture(logoUrl) : null
+const ImageScreen: React.FC<{ url: string; aspectRatio: number }> = ({ url, aspectRatio }) => {
+    const tex = useTexture(url);
 
     useEffect(() => {
-        if (texture) {
-            texture.colorSpace = THREE.SRGBColorSpace
-            texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping
-            texture.matrixAutoUpdate = false
-
-            const updateTextureMatrix = () => {
-                if (!texture.image) return
-                const img = texture.image as HTMLImageElement | HTMLVideoElement
-                const textureAspect = img.width / img.height
-                const screenAspect = config.screenAspectRatio
-
-                if (textureAspect > screenAspect) {
-                    const repeatX = screenAspect / textureAspect
-                    texture.matrix.setUvTransform(0, 0, repeatX, 1, 0, 0.5, 0.5)
-                    texture.offset.x = (1 - repeatX) / 2
-                } else {
-                    const repeatY = textureAspect / screenAspect
-                    texture.matrix.setUvTransform(0, 0, 1, repeatY, 0, 0.5, 0.5)
-                    texture.offset.y = (1 - repeatY) / 2
-                }
-            }
-            if (mediaType === 'video') {
-                const video = texture.image as HTMLVideoElement
-                if (video.readyState >= 2) updateTextureMatrix()
-                else video.addEventListener('loadeddata', updateTextureMatrix, { once: true })
-            } else { updateTextureMatrix() }
+        if (tex) {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            FitToScreen(tex, aspectRatio);
         }
-    }, [texture, mediaType, config.screenAspectRatio])
+    }, [tex, aspectRatio, url]);
 
-    useFrame((state) => {
-        if (!group.current) return
-        const t = state.clock.elapsedTime
-        if (isMoving) {
-            const slowT = t * 0.4
-            switch (animationType) {
-                case 'float':
-                    group.current.position.y = Math.sin(slowT * 2) * 0.15
-                    group.current.rotation.z = Math.sin(slowT) * 0.05
-                    group.current.rotation.x = Math.cos(slowT * 0.5) * 0.08
-                    break
-                case 'spin':
-                    group.current.rotation.y += 0.005 + (Math.sin(slowT) + 1) * 0.015
-                    break
-                case 'tilt':
-                    group.current.rotation.x = THREE.MathUtils.lerp(group.current.rotation.x, Math.sin(t * 0.8) * 0.25, 0.05)
-                    group.current.rotation.y = THREE.MathUtils.lerp(group.current.rotation.y, Math.cos(t * 1.2) * 0.3, 0.05)
-                    break
-                case 'bounce':
-                    const bounce = Math.abs(Math.sin(t * 2.5)) * Math.exp(-0.05 * (t % 5))
-                    group.current.position.y = bounce * 0.4
-                    break
-                case 'pulse':
-                    const s = 1 + Math.sin(t * 1.5) * 0.035
-                    group.current.scale.set(s, s, s)
-                    break
-                default:
-                    group.current.rotation.y = Math.sin(slowT) * 0.2
-            }
+    return (
+        <meshPhysicalMaterial
+            map={tex}
+            emissiveMap={tex}
+            emissive="#ffffff"
+            emissiveIntensity={0.6} // "OLED" brightness
+            roughness={0.2}
+            metalness={0.0} // Glass is dielectric
+            clearcoat={1.0} // Physical glass layer
+            clearcoatRoughness={0.1}
+            envMapIntensity={0.3} // Prevent reflections from washing out image
+            toneMapped={false}
+        />
+    );
+};
+
+const VideoScreen: React.FC<{ url: string; aspectRatio: number }> = ({ url, aspectRatio }) => {
+    const tex = useVideoTexture(url, {
+        unsuspend: 'canplay',
+        muted: true,
+        loop: true,
+        start: true,
+        playsInline: true,
+    });
+
+    useEffect(() => {
+        if (tex) {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            const video = tex.image as HTMLVideoElement;
+            const onLoaded = () => FitToScreen(tex, aspectRatio);
+
+            if (video.readyState >= 2) onLoaded();
+            else video.addEventListener('loadeddata', onLoaded);
+
+            return () => video.removeEventListener('loadeddata', onLoaded);
         }
-    })
+    }, [tex, aspectRatio, url]);
 
-    const phoneSize = config.size;
-    // Micro bezels: 0.02 (Real world 1.5mm look)
-    const bezel = 0.025;
-    const screenWidth = phoneSize[0] - bezel * 2;
-    const screenHeight = phoneSize[1] - bezel * 2;
-    const screenRadius = config.cornerRadius - bezel;
+    return (
+        <meshPhysicalMaterial
+            map={tex}
+            emissiveMap={tex}
+            emissive="#ffffff"
+            emissiveIntensity={0.6}
+            roughness={0.2}
+            metalness={0.0}
+            clearcoat={1.0}
+            clearcoatRoughness={0.1}
+            envMapIntensity={0.3}
+            toneMapped={false}
+        />
+    );
+};
+
+const ScreenMaterial: React.FC<{
+    url: string;
+    type: 'image' | 'video';
+    aspectRatio: number;
+}> = ({ url, type, aspectRatio }) => {
+    return type === 'video' ?
+        <VideoScreen key={url} url={url} aspectRatio={aspectRatio} /> :
+        <ImageScreen key={url} url={url} aspectRatio={aspectRatio} />;
+};
+
+const LogoPlane = ({ url, position, rotation, size }: { url: string; position: any; rotation: any; size: any }) => {
+    const tex = useTexture(url);
+    return (
+        <mesh position={position} rotation={rotation}>
+            <planeGeometry args={size} />
+            <meshStandardMaterial map={tex} transparent alphaTest={0.5} />
+        </mesh>
+    );
+};
+
+const PhoneContent: React.FC<MockupProps> = ({ id = 'iphone-15-pro', color = '#1a1a1a', mediaUrl, mediaType = 'image', isMoving, animationType, isClay, logoUrl }) => {
+    const group = useRef<THREE.Group>(null);
+    const config = useMemo(() => {
+        const lid = id.toLowerCase();
+        const island = lid.includes('14-pro') || ['15', '16', '17'].some(v => lid.includes(v));
+        const flat = !lid.includes('iphone-x') && !lid.includes('11');
+        const plus = ['max', 'plus', 'ultra'].some(v => lid.includes(v));
+        const mini = lid.includes('mini');
+        const size: [number, number, number] = plus ? [2.5, 5.2, 0.16] : mini ? [1.9, 4.2, 0.14] : [2.1, 4.6, 0.16];
+        return { island, size, aspect: size[0] / size[1], radius: lid.includes('iphone-x') || lid.includes('11') ? 0.55 : 0.52, flat };
+    }, [id]);
+
+    // const logoTexture = logoUrl ? useTexture(logoUrl) : null;
+    useFrame(state => {
+        if (!group.current || !isMoving) return;
+        const t = state.clock.elapsedTime * 0.4;
+        const g = group.current;
+        if (animationType === 'float') { g.position.y = Math.sin(t * 2) * 0.15; g.rotation.z = Math.sin(t) * 0.05; }
+        else if (animationType === 'spin') g.rotation.y += 0.01;
+        else if (animationType === 'tilt') { g.rotation.x = THREE.MathUtils.lerp(g.rotation.x, Math.sin(t * 2) * 0.2, 0.05); g.rotation.y = THREE.MathUtils.lerp(g.rotation.y, Math.cos(t * 3) * 0.2, 0.05); }
+    });
+
+    const [w, h, d] = config.size;
+    const b = 0.025;
+
+    // Memoize the geometry args to prevent recreation on every render
+    const screenGeometryArgs = useMemo(() => {
+        return [roundedRect(w - b * 2, h - b * 2, config.radius - b)] as const;
+    }, [w, h, b, config.radius]);
+
+    // UV Normalization for ShapeGeometry
+    const screenMesh = useRef<THREE.Mesh>(null);
+    React.useLayoutEffect(() => {
+        if (screenMesh.current && screenMesh.current.geometry) {
+            const geo = screenMesh.current.geometry;
+            const pos = geo.attributes.position;
+            const uv = geo.attributes.uv;
+
+            // Shape geometry is centered, so we can map based on width/height
+            // range is [-width/2, width/2] -> [0, 1]
+            const screenW = w - b * 2;
+            const screenH = h - b * 2;
+
+            for (let i = 0; i < pos.count; i++) {
+                const x = pos.getX(i);
+                const y = pos.getY(i);
+                // Simple linear mapping: (value - min) / (max - min)
+                // Min is -screenW/2, Max is screenW/2. Length is screenW.
+                const u = (x + screenW / 2) / screenW;
+                const v = (y + screenH / 2) / screenH;
+                uv.setXY(i, u, v);
+            }
+            uv.needsUpdate = true;
+        }
+    }, [screenGeometryArgs]); // Re-run only if geometry changes
 
     return (
         <group ref={group}>
-            {/* Main Chassis */}
-            <RoundedBox args={phoneSize as [number, number, number]} radius={config.cornerRadius} smoothness={16}>
-                <meshStandardMaterial
-                    color={isClay ? '#ffffff' : color}
-                    metalness={isClay ? 0 : (config.isFlat ? 0.95 : 0.8)}
-                    roughness={isClay ? 0.8 : (config.isFlat ? 0.05 : 0.1)}
-                />
+            <RoundedBox args={config.size} radius={config.radius} smoothness={16}>
+                <meshStandardMaterial color={isClay ? '#fff' : color} metalness={isClay ? 0 : 0.9} roughness={isClay ? 0.8 : 0.1} />
             </RoundedBox>
-
-            {/* Screen with Rounded Corners matching the frame */}
-            <mesh position={[0, 0, phoneSize[2] / 2 + 0.005]}>
-                <shapeGeometry args={[roundedRect(screenWidth, screenHeight, screenRadius)]} />
-                <meshStandardMaterial
-                    map={texture || null}
-                    color={texture ? '#fff' : '#000'}
-                    emissive="#ffffff"
-                    emissiveIntensity={texture ? 0.35 : 0.05}
-                    toneMapped={false}
-                />
+            <mesh ref={screenMesh} position={[0, 0, d / 2 + 0.005]}>
+                <shapeGeometry args={screenGeometryArgs} />
+                {mediaUrl ? <ScreenMaterial url={mediaUrl} type={mediaType} aspectRatio={config.aspect} /> : <meshStandardMaterial color="#000" />}
             </mesh>
-
-            {/* Notch / Dynamic Island (Now floating slightly above for depth) */}
-            {config.isDynamicIsland ? (
-                // Dynamic Island
-                <mesh position={[0, phoneSize[1] * 0.38, phoneSize[2] / 2 + 0.012]} rotation={[0, 0, Math.PI / 2]}>
+            {config.island ? (
+                <mesh position={[0, h * 0.38, d / 2 + 0.012]} rotation={[0, 0, Math.PI / 2]}>
                     <capsuleGeometry args={[0.07, 0.25, 12, 24]} />
-                    <meshStandardMaterial color="#000" metalness={0.8} roughness={0.2} />
+                    <meshStandardMaterial color="#000" />
                 </mesh>
             ) : (
-                // Classic Notch
-                <mesh position={[0, phoneSize[1] * 0.445, phoneSize[2] / 2 + 0.012]}>
-                    <shapeGeometry args={[roundedRect(screenWidth * 0.45, 0.12, 0.04)]} />
-                    <meshStandardMaterial color="#000" metalness={0.8} roughness={0.2} />
+                <mesh position={[0, h * 0.445, d / 2 + 0.012]}>
+                    <shapeGeometry args={[roundedRect(w * 0.4, 0.1, 0.04)]} />
+                    <meshStandardMaterial color="#000" />
                 </mesh>
             )}
-
-            {/* Buttons (Side - Unified look) */}
-            <group position={[phoneSize[0] / 2 - 0.01, phoneSize[1] * 0.15, 0]}>
-                <RoundedBox args={[0.04, 0.6, 0.06]} radius={0.02}>
-                    <meshStandardMaterial color={color} metalness={1} roughness={0.1} />
-                </RoundedBox>
-            </group>
-
-            {/* Action/Mute Button */}
-            <group position={[-phoneSize[0] / 2 + 0.01, phoneSize[1] * 0.25, 0]}>
-                <RoundedBox args={[0.04, 0.15, 0.06]} radius={0.01}>
-                    <meshStandardMaterial color={color} metalness={1} roughness={0.1} />
-                </RoundedBox>
-            </group>
-
-            {/* Content for Logo */}
-            {logoTexture && (
-                <mesh position={[0, 0, -phoneSize[2] / 2 - 0.005]} rotation={[0, Math.PI, 0]}>
-                    <planeGeometry args={[0.5, 0.5]} />
-                    <meshStandardMaterial map={logoTexture} transparent alphaTest={0.5} />
-                </mesh>
-            )}
+            {logoUrl && <LogoPlane url={logoUrl} position={[0, 0, -d / 2 - 0.005]} rotation={[0, Math.PI, 0]} size={[0.5, 0.5]} />}
         </group>
-    )
-}
+    );
+};
 
 export const PhoneMockup: React.FC<MockupProps> = (props) => (
     <Suspense fallback={null}>
@@ -219,319 +240,41 @@ export const PhoneMockup: React.FC<MockupProps> = (props) => (
     </Suspense>
 )
 
-const LaptopContent: React.FC<MockupProps> = ({
-    color = '#2e2e2e',
-    mediaUrl,
-    mediaType = 'image',
-    isMoving = false,
-    animationType = 'none',
-    isClay = false,
-    logoUrl
-}) => {
-    const group = useRef<THREE.Group>(null)
-
-    const imageTexture = mediaType === 'image' && mediaUrl ? useTexture(mediaUrl) : null
-    const videoTexture = mediaType === 'video' && mediaUrl ? useVideoTexture(mediaUrl) : null
-    const texture = (mediaType === 'video' ? videoTexture : imageTexture) as THREE.Texture | null
-    const logoTexture = logoUrl ? useTexture(logoUrl) : null
-
-    useEffect(() => {
-        if (texture) {
-            texture.colorSpace = THREE.SRGBColorSpace
-            texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping
-            texture.matrixAutoUpdate = false
-
-            const updateTextureMatrix = () => {
-                if (!texture.image) return
-
-                const img = texture.image as HTMLImageElement | HTMLVideoElement
-                const textureAspect = img.width / img.height
-                const screenAspect = 4.8 / 3
-
-                if (textureAspect > screenAspect) {
-                    const repeatX = screenAspect / textureAspect
-                    texture.matrix.setUvTransform(0, 0, repeatX, 1, 0, 0.5, 0.5)
-                    texture.offset.x = (1 - repeatX) / 2
-                } else {
-                    const repeatY = textureAspect / screenAspect
-                    texture.matrix.setUvTransform(0, 0, 1, repeatY, 0, 0.5, 0.5)
-                    texture.offset.y = (1 - repeatY) / 2
-                }
-            }
-
-            if (mediaType === 'video') {
-                const video = texture.image as HTMLVideoElement
-                if (video.readyState >= 2) updateTextureMatrix()
-                else video.addEventListener('loadeddata', updateTextureMatrix, { once: true })
-            } else {
-                updateTextureMatrix()
-            }
-        }
-    }, [texture, mediaType])
-
-    useFrame((state) => {
-        if (!group.current) return
-        const t = state.clock.elapsedTime
-
-        if (isMoving) {
-            const slowT = t * 0.3
-            switch (animationType) {
-                case 'float':
-                    group.current.position.y = -0.5 + Math.sin(slowT * 2.5) * 0.12
-                    group.current.rotation.z = Math.sin(slowT) * 0.02
-                    break
-                case 'spin':
-                    group.current.rotation.y += 0.004
-                    break
-                case 'tilt':
-                    group.current.rotation.z = Math.sin(t * 0.6) * 0.04
-                    group.current.rotation.x = Math.cos(t * 0.4) * 0.03
-                    break
-                case 'bounce':
-                    group.current.position.y = -0.5 + Math.abs(Math.sin(t * 1.8)) * 0.18
-                    break
-                case 'pulse':
-                    const s = 1 + Math.sin(t * 1.4) * 0.025
-                    group.current.scale.set(s, s, s)
-                    break
-                default:
-                    group.current.rotation.y = Math.cos(slowT) * 0.15
-            }
-        }
-    })
+const LaptopContent: React.FC<MockupProps> = ({ color = '#2e2e2e', mediaUrl, mediaType = 'image', isMoving, animationType, isClay, logoUrl }) => {
+    const group = useRef<THREE.Group>(null);
+    // const logoTexture = logoUrl ? useTexture(logoUrl) : null;
+    useFrame(state => {
+        if (!group.current || !isMoving) return;
+        const t = state.clock.elapsedTime * 0.3;
+        const g = group.current;
+        if (animationType === 'float') g.position.y = -0.5 + Math.sin(t * 2.5) * 0.12;
+        else if (animationType === 'spin') g.rotation.y += 0.005;
+        else if (animationType === 'tilt') { g.rotation.z = Math.sin(t) * 0.04; g.rotation.x = Math.cos(t) * 0.03; }
+    });
 
     return (
         <group ref={group} position={[0, -0.5, 0]}>
             <RoundedBox args={[5, 0.15, 3.5]} radius={0.05} position={[0, 0, 0]}>
-                <meshStandardMaterial
-                    color={isClay ? '#ffffff' : color}
-                    metalness={isClay ? 0 : 0.95}
-                    roughness={isClay ? 0.8 : 0.05}
-                />
+                <meshStandardMaterial color={isClay ? '#fff' : color} metalness={isClay ? 0 : 0.9} roughness={isClay ? 0.8 : 0.05} />
             </RoundedBox>
-            {logoTexture && (
-                <mesh position={[0, 0.1, 1.2]} rotation={[-Math.PI / 2, 0, 0]}>
-                    <planeGeometry args={[0.8, 0.8]} />
-                    <meshStandardMaterial map={logoTexture} transparent alphaTest={0.5} />
-                </mesh>
-            )}
-            <mesh position={[0, 0.08, 1]} rotation={[-Math.PI / 2, 0, 0]}>
-                <planeGeometry args={[1.6, 0.9]} />
-                <meshStandardMaterial color="#000" opacity={0.4} transparent />
-            </mesh>
+            {logoUrl && <LogoPlane url={logoUrl} position={[0, 0.1, 1.2]} rotation={[-Math.PI / 2, 0, 0]} size={[0.8, 0.8]} />}
             <group position={[0, 0.075, -1.7]} rotation={[-0.15, 0, 0]}>
                 <RoundedBox args={[5, 3.2, 0.1]} radius={0.05} position={[0, 1.6, 0]}>
-                    <meshStandardMaterial
-                        color={isClay ? '#ffffff' : color}
-                        metalness={isClay ? 0 : 0.95}
-                        roughness={isClay ? 0.8 : 0.05}
-                    />
+                    <meshStandardMaterial color={isClay ? '#fff' : color} metalness={isClay ? 0 : 0.9} roughness={0.1} />
                 </RoundedBox>
-                <RoundedBox args={[4.8, 3, 0.01]} radius={0.05} position={[0, 1.6, 0.049]}>
-                    <meshStandardMaterial
-                        emissive="#ffffff"
-                        emissiveIntensity={mediaUrl ? 0 : 1}
-                        transparent
-                        opacity={mediaUrl ? 0 : 1}
-                    />
-                </RoundedBox>
-                {mediaUrl && (
-                    <mesh position={[0, 1.6, 0.05]}>
+                {mediaUrl ? (
+                    <mesh position={[0, 1.6, 0.051]}>
                         <planeGeometry args={[4.8, 3]} />
-                        {mediaType === 'video' && videoTexture ? (
-                            <meshBasicMaterial map={videoTexture} />
-                        ) : (
-                            <meshBasicMaterial map={texture || undefined} color={!texture ? "#ffffff" : undefined} />
-                        )}
+                        <ScreenMaterial url={mediaUrl} type={mediaType} aspectRatio={4.8 / 3} />
                     </mesh>
-                )}
+                ) : <mesh position={[0, 1.6, 0.049]}><planeGeometry args={[4.8, 3]} /><meshStandardMaterial emissive="#fff" emissiveIntensity={0.5} /></mesh>}
             </group>
         </group>
-    )
-}
+    );
+};
 
 export const LaptopMockup: React.FC<MockupProps> = (props) => (
     <Suspense fallback={null}>
         <LaptopContent {...props} />
     </Suspense>
 )
-
-// ── Code-Driven AI Mockup ─────────────────────────────────────────────────
-// AI generates ALL 3D geometry + materials + colors in pure Three.js code.
-// NO image textures are used — the AI recreates every detail (cameras, logos,
-// colors, buttons, ports) in 3D with exact accuracy from the reference images.
-// Front screen is white by default; users can upload their own media onto it.
-
-interface CodeDrivenMockupProps extends MockupProps {
-    code: string
-}
-
-// Applies user's image to the 'screen' mesh (only when user uploads their own content)
-const ScreenImageMapper: React.FC<{ deviceGroup: THREE.Group; url: string }> = ({ deviceGroup, url }) => {
-    const texture = useTexture(url)
-    useEffect(() => {
-        texture.colorSpace = THREE.SRGBColorSpace
-        const screen = deviceGroup.getObjectByName('screen')
-        if (screen instanceof THREE.Mesh) {
-            const mat = screen.material as THREE.MeshStandardMaterial
-            mat.map = texture
-            mat.color.set('#ffffff')
-            mat.emissive = new THREE.Color('#ffffff')
-            mat.emissiveMap = texture
-            mat.emissiveIntensity = 0.4
-            mat.toneMapped = false
-            mat.needsUpdate = true
-        }
-    }, [texture, deviceGroup])
-    return null
-}
-
-// Applies user's video to the 'screen' mesh
-const ScreenVideoMapper: React.FC<{ deviceGroup: THREE.Group; url: string }> = ({ deviceGroup, url }) => {
-    const texture = useVideoTexture(url)
-    useEffect(() => {
-        const screen = deviceGroup.getObjectByName('screen')
-        if (screen instanceof THREE.Mesh) {
-            const mat = screen.material as THREE.MeshStandardMaterial
-            mat.map = texture
-            mat.color.set('#ffffff')
-            mat.emissive = new THREE.Color('#ffffff')
-            mat.emissiveMap = texture
-            mat.emissiveIntensity = 0.3
-            mat.toneMapped = false
-            mat.needsUpdate = true
-        }
-    }, [texture, deviceGroup])
-    return null
-}
-
-const CodeDrivenContent: React.FC<CodeDrivenMockupProps> = ({
-    code,
-    color = '#1a1a1a',
-    mediaUrl,
-    mediaType = 'image',
-    isMoving = false,
-    animationType = 'none',
-    isClay = false,
-}) => {
-    const groupRef = useRef<THREE.Group>(null)
-
-    // Execute the AI-generated Three.js code to build the COMPLETE 3D device
-    // All details (cameras, logos, colors, buttons) are in the code itself
-    const deviceGroup = useMemo(() => {
-        try {
-            // eslint-disable-next-line no-new-func
-            const factory = new Function('THREE', code)
-            const result = factory(THREE)
-            if (result instanceof THREE.Group) {
-                return result
-            }
-            const wrapper = new THREE.Group()
-            wrapper.add(result)
-            return wrapper
-        } catch (error) {
-            console.error('[CodeDrivenMockup] Failed to execute device code:', error)
-            const fallback = new THREE.Group()
-            const geo = new THREE.BoxGeometry(2, 4, 0.2)
-            const mat = new THREE.MeshStandardMaterial({ color: '#cc0000', wireframe: true })
-            const mesh = new THREE.Mesh(geo, mat)
-            mesh.name = 'fallback_error'
-            fallback.add(mesh)
-            return fallback
-        }
-    }, [code])
-
-    // Apply color override and clay mode
-    // Only affects chassis/frame — NOT the AI-generated back details, cameras, logo, etc.
-    useEffect(() => {
-        deviceGroup.traverse((child) => {
-            if (child instanceof THREE.Mesh) {
-                const n = child.name.toLowerCase()
-
-                // Default screen to white if no media is present
-                if (n === 'screen' && !mediaUrl) {
-                    const mat = child.material as THREE.MeshStandardMaterial
-                    mat.color.set('#ffffff')
-                    mat.emissive.set('#ffffff')
-                    mat.emissiveIntensity = 0.5
-                    mat.needsUpdate = true
-                    return
-                }
-
-                // If media present, don't touch screen color here (it's handled by Mappers)
-                if (n === 'screen') return
-
-                const mat = child.material
-                if (mat instanceof THREE.MeshStandardMaterial) {
-                    if (isClay) {
-                        mat.color.set('#ffffff')
-                        mat.metalness = 0
-                        mat.roughness = 0.85
-                    } else if (n === 'chassis' || n === 'frame' || n.includes('body')) {
-                        mat.color.set(color)
-                    }
-                    mat.needsUpdate = true
-                }
-            }
-        })
-    }, [color, isClay, deviceGroup, mediaUrl])
-
-    // Animations
-    useFrame((state) => {
-        if (!groupRef.current || !isMoving) return
-        const t = state.clock.elapsedTime
-        const slowT = t * 0.4
-
-        switch (animationType) {
-            case 'float':
-                groupRef.current.position.y = Math.sin(slowT * 2) * 0.15
-                groupRef.current.rotation.z = Math.sin(slowT) * 0.05
-                groupRef.current.rotation.x = Math.cos(slowT * 0.5) * 0.08
-                break
-            case 'spin':
-                groupRef.current.rotation.y += 0.005 + (Math.sin(slowT) + 1) * 0.015
-                break
-            case 'tilt':
-                groupRef.current.rotation.x = THREE.MathUtils.lerp(groupRef.current.rotation.x, Math.sin(t * 0.8) * 0.25, 0.05)
-                groupRef.current.rotation.y = THREE.MathUtils.lerp(groupRef.current.rotation.y, Math.cos(t * 1.2) * 0.3, 0.05)
-                break
-            case 'bounce': {
-                const bounce = Math.abs(Math.sin(t * 2.5)) * Math.exp(-0.05 * (t % 5))
-                groupRef.current.position.y = bounce * 0.4
-                break
-            }
-            case 'pulse': {
-                const s = 1 + Math.sin(t * 1.5) * 0.035
-                groupRef.current.scale.set(s, s, s)
-                break
-            }
-            default:
-                groupRef.current.rotation.y = Math.sin(slowT) * 0.2
-        }
-    })
-
-    return (
-        <group ref={groupRef}>
-            <primitive object={deviceGroup} />
-            {/* Only map user-uploaded content onto the screen */}
-            {mediaUrl && mediaType === 'image' && (
-                <Suspense fallback={null}>
-                    <ScreenImageMapper deviceGroup={deviceGroup} url={mediaUrl} />
-                </Suspense>
-            )}
-            {mediaUrl && mediaType === 'video' && (
-                <Suspense fallback={null}>
-                    <ScreenVideoMapper deviceGroup={deviceGroup} url={mediaUrl} />
-                </Suspense>
-            )}
-        </group>
-    )
-}
-
-export const CodeDrivenMockup: React.FC<CodeDrivenMockupProps> = (props) => (
-    <Suspense fallback={null}>
-        <CodeDrivenContent {...props} />
-    </Suspense>
-)
-
-

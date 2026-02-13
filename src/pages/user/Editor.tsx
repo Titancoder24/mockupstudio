@@ -22,7 +22,8 @@ import {
     Image as ImageIcon,
     Save,
     RefreshCw,
-    Sparkles
+    Sparkles,
+    Play
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -44,10 +45,9 @@ import Scene from "@/components/editor/Scene";
 import { useParams, useNavigate } from "react-router-dom";
 import { ProjectService } from "@/lib/projects";
 import { toast } from "sonner";
+import { saveMedia, getMedia } from "@/lib/db";
 
 import { DEVICE_REGISTRY, ANIMATION_REGISTRY } from "@/lib/registry";
-import { NeuralRegistry } from "@/lib/neural-registry";
-import type { NeuralMesh } from "@/lib/neural-registry";
 
 const PRO_FONTS = [
     { name: 'Outfit', url: 'https://fonts.gstatic.com/s/outfit/v11/Q_3ORV9S29qW23L2U192P_n7z_A.woff' },
@@ -69,6 +69,14 @@ const ENV_COLORS = [
     '#020617', '#7c3aed', '#db2777', '#2563eb', '#059669', '#d97706'
 ];
 
+const MEDIA_PRESETS = [
+    { id: 'app-1', name: 'Mobile App', url: 'https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&q=80&w=800', type: 'image' },
+    { id: 'web-1', name: 'SaaS Platform', url: 'https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&q=80&w=800', type: 'image' },
+    { id: 'grad-1', name: 'Abstract Gradient', url: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&q=80&w=800', type: 'image' },
+    { id: 'code-1', name: 'Code Editor', url: 'https://images.unsplash.com/photo-1587620962725-abab7fe55159?auto=format&fit=crop&q=80&w=800', type: 'image' },
+    { id: 'video-1', name: 'Tech Loop', url: 'https://cdn.pixabay.com/video/2021/08/21/85805-591461944_tiny.mp4', type: 'video' },
+];
+
 interface TextLayer {
     id: string
     text: string
@@ -83,7 +91,7 @@ export default function Editor() {
     const [sidebarOpen, setSidebarOpen] = useState(true);
     const [isExporting, setIsExporting] = useState(false);
     const [uiTheme, setUiTheme] = useState<'dark' | 'light'>('dark');
-    const [neuralMeshes, setNeuralMeshes] = useState<NeuralMesh[]>([]);
+
 
     // Project Info
     const { id } = useParams();
@@ -98,8 +106,6 @@ export default function Editor() {
     const [zoom, setZoom] = useState(8);
     const [animationType, setAnimationType] = useState('float');
     const [isClay, setIsClay] = useState(false);
-    const [neuralChassisUrl, setNeuralChassisUrl] = useState<string | undefined>();
-    const [selectedNeuralMesh, setSelectedNeuralMesh] = useState<NeuralMesh | null>(null);
     const [rotation] = useState<[number, number, number]>([0, 0, 0]);
     const [selectedDeviceId, setSelectedDeviceId] = useState<string>("iphone-15-pro");
 
@@ -114,9 +120,10 @@ export default function Editor() {
 
     // Load Project & Meshes
     useEffect(() => {
-        setNeuralMeshes(NeuralRegistry.getMeshes());
+        console.log('[Editor] Loading project with ID:', id);
         if (id) {
             const project = ProjectService.getProjectById(id);
+            console.log('[Editor] Retrieved project data:', project);
             if (project) {
                 setProjectName(project.name);
                 setDeviceType(project.deviceType);
@@ -128,10 +135,12 @@ export default function Editor() {
                 setMediaUrl(project.mediaUrl);
                 setMediaType(project.mediaType || 'image');
                 setLogoUrl(project.logoUrl);
-                setNeuralChassisUrl(project.neuralChassisUrl);
                 setIsClay(project.isClay || false);
                 setTextLayers(project.textLayers);
                 if (project.deviceId) setSelectedDeviceId(project.deviceId);
+                console.log('[Editor] State updated from project data');
+            } else {
+                console.warn('[Editor] Project not found in Local Vault');
             }
         }
     }, [id]);
@@ -147,7 +156,6 @@ export default function Editor() {
             isMoving,
             isClay,
             logoUrl,
-            neuralChassisUrl,
             deviceId: selectedDeviceId,
             zoom,
             animationType,
@@ -161,16 +169,75 @@ export default function Editor() {
         } else {
             toast.error(result.error || "Failed to save project");
         }
-    }, [id, projectName, deviceType, mockupColor, bgColor, isMoving, zoom, animationType, mediaUrl, mediaType, textLayers]);
+    }, [id, projectName, deviceType, mockupColor, bgColor, isMoving, zoom, animationType, mediaUrl, mediaType, textLayers, isClay, logoUrl, selectedDeviceId]);
 
-    const onDrop = useCallback((acceptedFiles: File[]) => {
+    const handleGenerate = useCallback(() => {
+        setIsExporting(true);
+
+        // Simulating render delay
+        setTimeout(() => {
+            const canvas = document.querySelector('canvas');
+            if (canvas) {
+                const url = canvas.toDataURL('image/png', 1.0);
+                const link = document.createElement('a');
+                link.download = `${projectName.toLowerCase().replace(/\s+/g, '-')}-mockup.png`;
+                link.href = url;
+                link.click();
+                toast.success("Mockup exported successfully");
+            }
+            setIsExporting(false);
+        }, 3000);
+    }, [projectName]);
+
+
+    // DB Persistence integrated
+    // Load persistent media
+
+    useEffect(() => {
+        if (!id) return;
+
+        const loadMedia = async () => {
+            try {
+                const record = await getMedia(id);
+                if (record && record.file) {
+                    console.log('[Editor] Restoring media from local DB:', record.name);
+                    const url = URL.createObjectURL(record.file);
+                    setMediaUrl(url);
+                    setMediaType(record.type);
+
+                    // Cleanup on unmount/change
+                    return () => URL.revokeObjectURL(url);
+                }
+            } catch (e) {
+                console.error("Failed to load media from DB:", e);
+            }
+        };
+
+        loadMedia();
+    }, [id]);
+
+    const onDrop = useCallback(async (acceptedFiles: File[]) => {
         const file = acceptedFiles[0];
         if (file) {
-            const url = URL.createObjectURL(file);
-            setMediaUrl(url);
-            setMediaType(file.type.startsWith('video') ? 'video' : 'image');
+            // 1. Optimistic UI update
+            const objectUrl = URL.createObjectURL(file);
+            setMediaUrl(objectUrl);
+            const type = file.type.startsWith('video') ? 'video' : 'image';
+            setMediaType(type);
+
+            // 2. Persist to IndexDB (Async)
+            if (id) {
+                toast.promise(
+                    saveMedia(id, file, type, file.name),
+                    {
+                        loading: 'Saving high-res asset to local vault...',
+                        success: 'Asset secured in browser storage',
+                        error: 'Failed to save asset locally'
+                    }
+                );
+            }
         }
-    }, []);
+    }, [id]);
 
     const { getRootProps, getInputProps, isDragActive } = useDropzone({
         onDrop,
@@ -178,7 +245,11 @@ export default function Editor() {
             'image/*': ['.jpeg', '.jpg', '.png', '.webp'],
             'video/*': ['.mp4', '.webm', '.mov']
         },
-        multiple: false
+        maxSize: 200 * 1024 * 1024, // 200MB limit to be safe
+        multiple: false,
+        onDropRejected: (err) => {
+            toast.error("File rejected: " + err[0].errors[0].message);
+        }
     });
 
     const addTextLayer = useCallback((presetFont?: string) => {
@@ -303,7 +374,7 @@ export default function Editor() {
                                     "h-9 px-6 text-xs gap-2 font-black transition-all active:scale-95 shadow-lg",
                                     uiTheme === 'dark' ? "bg-white text-black hover:bg-white/90" : "bg-black text-white hover:bg-black/90"
                                 )}
-                                onClick={() => setIsExporting(true)}
+                                onClick={handleGenerate}
                             >
                                 <Download className="h-4 w-4" />
                                 Generate
@@ -313,10 +384,11 @@ export default function Editor() {
                 </header>
 
                 {/* Sidebar Controls */}
-                <motion.aside
-                    initial={false}
-                    animate={{ x: sidebarOpen ? 0 : -20, opacity: sidebarOpen ? 1 : 0 }}
-                    className="absolute left-6 top-24 bottom-32 w-[380px] z-30 flex flex-col pointer-events-none"
+                <aside
+                    className={cn(
+                        "absolute left-6 top-24 bottom-32 w-[380px] z-30 flex flex-col pointer-events-none transition-all duration-500",
+                        sidebarOpen ? "translate-x-0 opacity-100" : "-translate-x-5 opacity-0"
+                    )}
                 >
                     <div className={cn(
                         "flex-1 border rounded-[32px] shadow-2xl overflow-hidden flex flex-col pointer-events-auto backdrop-blur-3xl transition-all duration-500",
@@ -361,7 +433,6 @@ export default function Editor() {
                                                                     onClick={() => {
                                                                         setDeviceType(mockup.type as any);
                                                                         setSelectedDeviceId(mockup.id);
-                                                                        setSelectedNeuralMesh(null);
                                                                     }}
                                                                     className={cn(
                                                                         "relative group p-4 rounded-2xl border transition-all text-left flex flex-col items-center justify-center gap-3 aspect-square hover:scale-[1.03] active:scale-95",
@@ -392,7 +463,6 @@ export default function Editor() {
                                                             onClick={() => {
                                                                 setDeviceType(mockup.type as any);
                                                                 setSelectedDeviceId(mockup.id);
-                                                                setSelectedNeuralMesh(null);
                                                             }}
                                                             className={cn(
                                                                 "relative group p-4 rounded-2xl border transition-all text-left flex flex-col items-center justify-center gap-3 aspect-square hover:scale-[1.03] active:scale-95",
@@ -405,42 +475,6 @@ export default function Editor() {
                                                             <div className="text-[9px] font-black uppercase tracking-tight opacity-80 text-center leading-tight">{mockup.name}</div>
                                                             {selectedDeviceId === mockup.id && (
                                                                 <div className="absolute top-3 right-3 h-1.5 w-1.5 rounded-full bg-blue-500 shadow-[0_0_10px_#3b82f6]" />
-                                                            )}
-                                                        </button>
-                                                    ))}
-                                                </div>
-                                            </div>
-
-                                            {/* Neural Meshes */}
-                                            <div className="space-y-4 pt-4 border-t border-current/10">
-                                                <h4 className="text-[10px] font-black uppercase tracking-[0.2em] opacity-40 ml-1">AI Generated Geometry</h4>
-                                                <div className="grid grid-cols-2 gap-3">
-                                                    {neuralMeshes.map((mesh) => (
-                                                        <button
-                                                            key={mesh.id}
-                                                            onClick={() => {
-                                                                setDeviceType('custom');
-                                                                setSelectedNeuralMesh(mesh);
-                                                                setSelectedDeviceId("");
-                                                                setNeuralChassisUrl(mesh.thumbnailUrl);
-                                                                setIsClay(mesh.style === 'clay');
-                                                            }}
-                                                            className={cn(
-                                                                "relative group rounded-3xl border transition-all text-left flex flex-col items-center justify-center gap-2 aspect-square hover:scale-[1.03] active:scale-95 overflow-hidden",
-                                                                selectedNeuralMesh?.id === mesh.id
-                                                                    ? (uiTheme === 'dark' ? "bg-white/10 border-white/30" : "bg-black/5 border-black/20")
-                                                                    : (uiTheme === 'dark' ? "bg-white/5 border-white/5 hover:bg-white/[0.08]" : "bg-black/[0.01] border-black/5 hover:bg-black/[0.03]")
-                                                            )}
-                                                        >
-                                                            <div className="absolute inset-0 opacity-40 group-hover:opacity-60 transition-opacity">
-                                                                <img src={mesh.thumbnailUrl} className="w-full h-full object-cover" alt="" />
-                                                            </div>
-                                                            <div className="relative z-10 flex flex-col items-center gap-1">
-                                                                <div className="text-[9px] font-black uppercase tracking-[0.2em] bg-blue-600 px-2 py-0.5 rounded-full text-white mb-1 shadow-lg">Neural</div>
-                                                                <div className="text-[10px] font-black uppercase tracking-tight text shadow-sm bg-black/40 px-3 py-1 rounded-xl backdrop-blur-md">{mesh.name}</div>
-                                                            </div>
-                                                            {selectedNeuralMesh?.id === mesh.id && (
-                                                                <div className="absolute top-4 right-4 h-2 w-2 rounded-full bg-blue-500 shadow-[0_0_10px_#3b82f6] z-20" />
                                                             )}
                                                         </button>
                                                     ))}
@@ -471,7 +505,7 @@ export default function Editor() {
                                             <div className="flex items-center justify-between">
                                                 <div className="space-y-1">
                                                     <label className="text-[10px] uppercase font-black opacity-30 tracking-[0.3em] flex items-center gap-2">
-                                                        <Sparkles className="h-3.5 w-3.5 text-blue-500 animate-pulse" /> Neural Synthesis
+                                                        <Sparkles className="h-3.5 w-3.5 text-blue-500 animate-pulse" /> Material Style
                                                     </label>
                                                     <p className="text-[9px] opacity-40 font-bold uppercase tracking-wider italic">Switch to minimalist Clay style</p>
                                                 </div>
@@ -499,13 +533,44 @@ export default function Editor() {
                                                     <Upload className="h-6 w-6 opacity-40 group-hover:opacity-100 transition-opacity" />
                                                 </div>
                                                 <span className="text-xs font-black uppercase tracking-widest opacity-80 italic">Drop Design Here</span>
-                                                <span className="text-[9px] font-black uppercase opacity-30 mt-3 tracking-[0.2em]">Images & Neural Video</span>
+                                                <span className="text-[9px] font-black uppercase opacity-30 mt-3 tracking-[0.2em]">Images & Videos</span>
+                                            </div>
+
+                                            {/* Media Presets */}
+                                            <div className="space-y-4">
+                                                <div className="flex justify-between items-center">
+                                                    <h4 className="text-[10px] font-black uppercase tracking-[0.2em] opacity-40 ml-1">Sample Templates</h4>
+                                                    <Badge variant="outline" className="text-[8px] font-black uppercase border-blue-500/20 text-blue-500">Fast Preview</Badge>
+                                                </div>
+                                                <div className="grid grid-cols-5 gap-2">
+                                                    {MEDIA_PRESETS.map((p) => (
+                                                        <button
+                                                            key={p.id}
+                                                            onClick={() => {
+                                                                setMediaUrl(p.url);
+                                                                setMediaType(p.type as any);
+                                                            }}
+                                                            className={cn(
+                                                                "h-12 w-full rounded-xl border transition-all overflow-hidden relative group",
+                                                                mediaUrl === p.url ? "border-blue-500 ring-2 ring-blue-500/20" : "border-current/10 hover:border-current/30"
+                                                            )}
+                                                        >
+                                                            {p.type === 'image' ? (
+                                                                <img src={p.url} className="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity" alt="" />
+                                                            ) : (
+                                                                <div className="w-full h-full bg-indigo-500/10 flex items-center justify-center">
+                                                                    <Play className="h-4 w-4 opacity-40" />
+                                                                </div>
+                                                            )}
+                                                        </button>
+                                                    ))}
+                                                </div>
                                             </div>
                                             {mediaUrl && (
                                                 <div className="flex items-center justify-between p-4 rounded-2xl bg-blue-500/10 border border-blue-500/20 shadow-sm transition-all duration-300">
                                                     <div className="flex items-center gap-3">
                                                         <div className="h-2 w-2 rounded-full bg-blue-500 animate-pulse" />
-                                                        <span className="text-[11px] font-bold opacity-60">Wallpaper Upload Active</span>
+                                                        <span className="text-[11px] font-bold opacity-60">Media Upload Active</span>
                                                     </div>
                                                     <Button variant="ghost" size="icon" className="h-8 w-8 text-red-500 hover:bg-red-500/10" onClick={() => setMediaUrl(undefined)}>
                                                         <Trash2 className="h-4 w-4" />
@@ -733,10 +798,10 @@ export default function Editor() {
                             </ScrollArea>
                         </Tabs>
                     </div>
-                </motion.aside>
+                </aside>
 
                 {/* Sidebar Toggle */}
-                <div className="absolute left-0 top-1/2 -translate-y-1/2 z-50 flex items-center">
+                < div className="absolute left-0 top-1/2 -translate-y-1/2 z-50 flex items-center" >
                     <Button
                         variant="ghost"
                         size="icon"
@@ -755,10 +820,10 @@ export default function Editor() {
                             <ChevronRight className="h-8 w-8 transition-transform group-hover:translate-x-1" />
                         )}
                     </Button>
-                </div>
+                </div >
 
                 {/* Main Canvas Area */}
-                <main className="flex-1 relative bg-transparent overflow-hidden">
+                < main className="flex-1 relative bg-transparent overflow-hidden" >
                     <Scene
                         deviceType={deviceType}
                         mockupColor={mockupColor}
@@ -774,7 +839,6 @@ export default function Editor() {
                         textLayers={textLayers}
                         activeTextId={activeTextId}
                         onUpdateTextLayer={updateTextLayer}
-                        neuralCode={selectedNeuralMesh?.code}
                         deviceId={selectedDeviceId}
                     />
 
@@ -859,7 +923,7 @@ export default function Editor() {
                             <span className="text-[10px] font-black uppercase tracking-[0.2em] opacity-40">Neural GPU Engine: Active • Zero Latency Mode</span>
                         </div>
                     </div>
-                </main>
+                </main >
 
                 <AnimatePresence>
                     {isExporting && (

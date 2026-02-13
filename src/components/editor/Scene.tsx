@@ -2,7 +2,7 @@
 import React, { Suspense } from 'react'
 import { Canvas, useThree, useFrame } from '@react-three/fiber'
 import { OrbitControls, Stage, Environment, ContactShadows, Text, Center, PivotControls } from '@react-three/drei'
-import { PhoneMockup, LaptopMockup, CodeDrivenMockup } from './mockups/Models'
+import { PhoneMockup, LaptopMockup } from './mockups/Models'
 import * as THREE from 'three'
 
 interface TextLayer {
@@ -29,8 +29,6 @@ interface SceneProps {
     textLayers: TextLayer[]
     activeTextId: string | null
     onUpdateTextLayer: (id: string, updates: Partial<TextLayer>) => void
-    // Neural Mesh — AI generates ALL 3D details in pure code
-    neuralCode?: string
     deviceId?: string
 }
 
@@ -60,7 +58,6 @@ const SceneContent: React.FC<SceneProps & { sceneGroup: React.RefObject<THREE.Gr
     activeTextId,
     onUpdateTextLayer,
     sceneGroup,
-    neuralCode,
     deviceId,
 }) => {
     useFrame(() => {
@@ -97,17 +94,7 @@ const SceneContent: React.FC<SceneProps & { sceneGroup: React.RefObject<THREE.Gr
                                 logoUrl={logoUrl}
                             />
                         )}
-                        {deviceType === 'custom' && neuralCode && (
-                            <CodeDrivenMockup
-                                code={neuralCode}
-                                color={mockupColor}
-                                isMoving={isMoving && animationType !== 'spin'}
-                                animationType={animationType}
-                                mediaUrl={mediaUrl}
-                                mediaType={mediaType}
-                                isClay={isClay}
-                            />
-                        )}
+
                         {deviceType !== 'phone' && deviceType !== 'laptop' && deviceType !== 'custom' && (
                             <mesh castShadow receiveShadow>
                                 <boxGeometry args={[2, 2, 2]} />
